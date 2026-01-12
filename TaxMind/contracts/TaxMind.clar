@@ -291,4 +291,73 @@
     )
 )
 
+;; Records the actual tax outcome for ML model training and improvement
+;; This function compares predicted vs actual results to improve model accuracy
+;; @param year: Tax year for the record
+;; @param actual-tax: Actual tax amount paid
+;; @param predicted-tax: Previously predicted tax amount
+(define-public (record-tax-outcome 
+    (year uint) 
+    (actual-tax uint) 
+    (predicted-tax uint))
+    (let
+        (
+            (user tx-sender)
+            (profile (unwrap! (map-get? tax-profiles { user: user }) err-not-found))
+            (base-tax (calculate-base-tax 
+                (get annual-income profile) 
+                (get tax-bracket profile)))
+            (savings (if (> base-tax actual-tax) 
+                (- base-tax actual-tax) 
+                u0))
+            (prediction-error (if (> predicted-tax actual-tax)
+                (- predicted-tax actual-tax)
+                (- actual-tax predicted-tax)))
+            (accuracy (if (> predicted-tax u0)
+                (- u10000 (/ (* prediction-error u10000) predicted-tax))
+                u0))
+            (model-ver (var-get current-model-version))
+            (current-metrics (default-to
+                {
+                    accuracy: u0,
+                    total-predictions: u0,
+                    successful-optimizations: u0,
+                    last-updated: u0
+                }
+                (map-get? model-metrics { model-version: model-ver })))
+        )
+        ;; Validate that actual tax is reasonable
+        (asserts! (> actual-tax u0) err-invalid-amount)
+        (asserts! (> year u0) err-invalid-amount)
+        
+        ;; Store optimization history for this user and year
+        (map-set optimization-history
+            { user: user, year: year }
+            {
+                actual-tax-paid: actual-tax,
+                predicted-tax: predicted-tax,
+                savings-achieved: savings,
+                accuracy-score: accuracy
+            }
+        )
+        
+        ;; Update model metrics with new data point
+        (map-set model-metrics
+            { model-version: model-ver }
+            {
+                accuracy: (/ (+ (* (get accuracy current-metrics) 
+                    (get total-predictions current-metrics)) accuracy)
+                    (+ (get total-predictions current-metrics) u1)),
+                total-predictions: (+ (get total-predictions current-metrics) u1),
+                successful-optimizations: (if (> savings u0)
+                    (+ (get successful-optimizations current-metrics) u1)
+                    (get successful-optimizations current-metrics)),
+                last-updated: block-height
+            }
+        )
+        
+        (ok { savings: savings, accuracy: accuracy })
+    )
+)
+
 
